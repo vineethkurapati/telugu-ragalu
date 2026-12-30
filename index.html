@@ -253,17 +253,6 @@
 
   <script>
     const API = "https://de1.api.radio-browser.info/json/stations/search";
-    const CURATED_TELUGU_STATIONS = [
-      {
-        stationuuid: "curated-red-fm-935-nellore",
-        name: "Red FM 93.5",
-        url_resolved: "https://stream.zeno.fm/9phrkb1e3v8uv",
-        country: "India",
-        state: "Nellore, Andhra Pradesh",
-        language: "telugu",
-        tags: "telugu, red fm"
-      }
-    ];
     const audio = document.querySelector("#audio");
     const searchInput = document.querySelector("#search");
     const favoritesButton = document.querySelector("#favorites-toggle");
@@ -327,6 +316,12 @@
       };
     }
 
+    function isUnverifiedRedFmStation(station) {
+      return station.id === "36592ca8-fed2-4d2d-8d30-4b4ae1290d4f" ||
+        station.url === "https://stream.zeno.fm/9phrkb1e3v8uv" ||
+        station.name.trim().toLowerCase() === "red fm 93.5";
+    }
+
     function stationHasLanguage(station, language) {
       const listedLanguages = station.language.toLowerCase().split(/[,;|]/).map((item) => item.trim());
       if (listedLanguages.includes(language)) return true;
@@ -380,7 +375,8 @@
       if (!response.ok) throw new Error(`Station directory returned ${response.status}.`);
       const results = await response.json();
       if (!Array.isArray(results)) throw new Error("The station directory returned an unexpected response.");
-      return results.map((station) => makeStation(station)).filter((station) => station.url);
+      return results.map((station) => makeStation(station))
+        .filter((station) => station.url && !isUnverifiedRedFmStation(station));
     }
 
     function fulfilledStations(result) {
@@ -404,18 +400,7 @@
       if (thisRequest !== requestNumber) return;
 
       const [teluguResult, hindiResult, otherResult] = results;
-      const searchTerm = searchInput.value.trim().toLowerCase();
-      const curatedTelugu = CURATED_TELUGU_STATIONS
-        .map((station) => makeStation(station))
-        .filter((station) => {
-          const matchesSearch = !searchTerm || `${station.name} ${station.state} ${station.country}`.toLowerCase().includes(searchTerm);
-          const matchesTag = !activeTag || station.tags.split(",").some((tag) => tag.trim() === activeTag);
-          return matchesSearch && matchesTag;
-        });
-      const telugu = uniqueStations([
-        ...curatedTelugu,
-        ...fulfilledStations(teluguResult).filter((station) => stationHasLanguage(station, "telugu"))
-      ]);
+      const telugu = uniqueStations(fulfilledStations(teluguResult).filter((station) => stationHasLanguage(station, "telugu")));
       const hindi = uniqueStations(fulfilledStations(hindiResult).filter((station) =>
         stationHasLanguage(station, "hindi") && !stationHasLanguage(station, "telugu")
       ));

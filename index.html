@@ -74,6 +74,9 @@
     .chip:hover { background: var(--panel); }
     .chip.active { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 700; }
     .section-head { display: flex; align-items: center; justify-content: space-between; margin: 13px 0 16px; }
+    .station-sections { display: grid; gap: 30px; }
+    .radio-section { min-width: 0; }
+    .radio-section .section-head { margin-top: 0; }
     h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
     .result-count { font-size: 13px; color: var(--muted); }
     .station-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -171,8 +174,8 @@
 
   <main class="shell">
     <div class="eyebrow">Your radio, your way</div>
-    <h1>Find your frequency.</h1>
-    <p class="intro">Discover live radio from around the world.</p>
+    <h1>Telugu radio, front and center.</h1>
+    <p class="intro">Telugu channels first, with Hindi and more below.</p>
 
     <div class="toolbar">
       <label class="search-wrap">
@@ -193,12 +196,29 @@
     </nav>
 
     <div class="section-head">
-      <h2 id="list-title">Popular stations</h2>
+      <h2 id="list-title">Radio channels</h2>
       <span id="result-count" class="result-count" aria-live="polite"></span>
     </div>
-    <section id="station-list" class="station-grid" aria-label="Radio stations" aria-live="polite">
-      <div class="message"><strong>Finding stations…</strong>Please wait a moment.</div>
-    </section>
+    <div class="station-sections">
+      <section class="radio-section" aria-label="Telugu radio channels">
+        <div class="section-head"><h2>Telugu Radio Channels</h2><span id="telugu-count" class="result-count"></span></div>
+        <div id="telugu-stations" class="station-grid" aria-live="polite">
+          <div class="message"><strong>Finding Telugu stations…</strong>Please wait a moment.</div>
+        </div>
+      </section>
+      <section class="radio-section" aria-label="Hindi radio channels">
+        <div class="section-head"><h2>Hindi Radio Channels</h2><span id="hindi-count" class="result-count"></span></div>
+        <div id="hindi-stations" class="station-grid" aria-live="polite">
+          <div class="message"><strong>Finding Hindi stations…</strong>Please wait a moment.</div>
+        </div>
+      </section>
+      <section class="radio-section" aria-label="Other radio channels">
+        <div class="section-head"><h2>More Radio Channels</h2><span id="other-count" class="result-count"></span></div>
+        <div id="other-stations" class="station-grid" aria-live="polite">
+          <div class="message"><strong>Finding more stations…</strong>Please wait a moment.</div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <footer class="footer">Developed by Vlabs · © 2026 Vlabs. All rights reserved.</footer>
@@ -234,7 +254,6 @@
   <script>
     const API = "https://de1.api.radio-browser.info/json/stations/search";
     const audio = document.querySelector("#audio");
-    const list = document.querySelector("#station-list");
     const searchInput = document.querySelector("#search");
     const favoritesButton = document.querySelector("#favorites-toggle");
     const mainPlayButton = document.querySelector("#main-play");
@@ -246,7 +265,8 @@
     const pauseIcon = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5.5c0-.8.7-1.5 1.5-1.5h1c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5h-1c-.8 0-1.5-.7-1.5-1.5v-13Zm7 0c0-.8.7-1.5 1.5-1.5h1c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5h-1c-.8 0-1.5-.7-1.5-1.5v-13Z"/></svg>';
     const heartIcon = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.8 8.7c0 4.1-8.8 10-8.8 10s-8.8-5.9-8.8-10A4.7 4.7 0 0 1 12 6.3a4.7 4.7 0 0 1 8.8 2.4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 
-    let stations = [];
+    let stationGroups = { telugu: [], hindi: [], other: [] };
+    let directoryErrors = {};
     let customStations = readStorage("airwaves.custom", []);
     let favorites = new Set(readStorage("airwaves.favorites", []));
     let currentStation = null;
@@ -289,13 +309,38 @@
         url,
         country: custom ? "Your station" : (raw.country || ""),
         tags: custom ? "" : (raw.tags || ""),
+        language: custom ? "" : (raw.language || ""),
         favicon: custom ? "" : (raw.favicon || ""),
         custom
       };
     }
 
-    function setMessage(title, detail) {
-      list.replaceChildren();
+    function stationHasLanguage(station, language) {
+      const listedLanguages = station.language.toLowerCase().split(/[,;|]/).map((item) => item.trim());
+      if (listedLanguages.includes(language)) return true;
+      if (listedLanguages.some(Boolean)) return false;
+      const searchableText = `${station.name} ${station.tags}`.toLowerCase();
+      return language === "telugu"
+        ? /telugu|tollywood/.test(searchableText)
+        : /hindi|bollywood/.test(searchableText);
+    }
+
+    function stationIdentity(station) {
+      return `${station.name.trim().toLocaleLowerCase()}|${station.country.trim().toLocaleLowerCase()}`;
+    }
+
+    function uniqueStations(stationList) {
+      const seen = new Set();
+      return stationList.filter((station) => {
+        const identity = stationIdentity(station);
+        if (seen.has(identity)) return false;
+        seen.add(identity);
+        return true;
+      });
+    }
+
+    function setMessage(container, title, detail) {
+      container.replaceChildren();
       const box = document.createElement("div");
       box.className = "message";
       const strong = document.createElement("strong");
@@ -303,15 +348,12 @@
       const text = document.createElement("span");
       text.textContent = detail;
       box.append(strong, text);
-      list.append(box);
-      document.querySelector("#result-count").textContent = "";
+      container.append(box);
     }
 
-    async function loadStations() {
-      const thisRequest = ++requestNumber;
-      setMessage("Finding stations…", "Please wait a moment.");
+    async function fetchStations(language, limit) {
       const params = new URLSearchParams({
-        limit: "48",
+        limit: String(limit),
         order: "clickcount",
         reverse: "true",
         hidebroken: "true",
@@ -320,24 +362,61 @@
       const query = searchInput.value.trim();
       if (query) params.set("name", query);
       if (activeTag) params.set("tag", activeTag);
+      if (language) params.set("language", language);
 
-      try {
-        const response = await fetch(`${API}?${params}`, { headers: { "Accept": "application/json" } });
-        if (!response.ok) throw new Error(`Station directory returned ${response.status}.`);
-        const results = await response.json();
-        if (!Array.isArray(results)) throw new Error("The station directory returned an unexpected response.");
-        if (thisRequest !== requestNumber) return;
-        stations = results.map((station) => makeStation(station)).filter((station) => station.url);
-        renderStations();
-      } catch (error) {
-        if (thisRequest !== requestNumber) return;
-        stations = [];
-        renderStations();
-        if (!showFavorites && stations.length === 0) {
-          const detail = error instanceof Error ? error.message : "Could not load stations.";
-          setMessage("Couldn't connect to the station directory", `${detail} Check your connection or add a station by stream URL.`);
-        }
-      }
+      const response = await fetch(`${API}?${params}`, { headers: { "Accept": "application/json" } });
+      if (!response.ok) throw new Error(`Station directory returned ${response.status}.`);
+      const results = await response.json();
+      if (!Array.isArray(results)) throw new Error("The station directory returned an unexpected response.");
+      return results.map((station) => makeStation(station)).filter((station) => station.url);
+    }
+
+    function fulfilledStations(result) {
+      return result.status === "fulfilled" ? result.value : [];
+    }
+
+    function errorDetail(result) {
+      return result.status === "rejected"
+        ? (result.reason instanceof Error ? result.reason.message : "Could not load this group.")
+        : "";
+    }
+
+    async function loadStations() {
+      const thisRequest = ++requestNumber;
+      document.querySelector("#result-count").textContent = "Loading channels…";
+      const results = await Promise.allSettled([
+        fetchStations("telugu", 30),
+        fetchStations("hindi", 24),
+        fetchStations("", 48)
+      ]);
+      if (thisRequest !== requestNumber) return;
+
+      const [teluguResult, hindiResult, otherResult] = results;
+      const telugu = uniqueStations(fulfilledStations(teluguResult).filter((station) => stationHasLanguage(station, "telugu")));
+      const hindi = uniqueStations(fulfilledStations(hindiResult).filter((station) =>
+        stationHasLanguage(station, "hindi") && !stationHasLanguage(station, "telugu")
+      ));
+      const featured = [...telugu, ...hindi];
+      const featuredIdentities = new Set(featured.flatMap((station) => [
+        station.id,
+        station.url,
+        stationIdentity(station)
+      ]));
+      const other = uniqueStations(fulfilledStations(otherResult).filter((station) =>
+        !stationHasLanguage(station, "telugu") &&
+        !stationHasLanguage(station, "hindi") &&
+        !featuredIdentities.has(station.id) &&
+        !featuredIdentities.has(station.url) &&
+        !featuredIdentities.has(stationIdentity(station))
+      ));
+
+      stationGroups = { telugu, hindi, other };
+      directoryErrors = {
+        telugu: errorDetail(teluguResult),
+        hindi: errorDetail(hindiResult),
+        other: errorDetail(otherResult)
+      };
+      renderStations();
     }
 
     function renderArt(container, station) {
@@ -354,58 +433,74 @@
       }
     }
 
-    function visibleStations() {
-      const combined = [...customStations.map((station) => makeStation(station, true)), ...stations];
-      if (showFavorites) return combined.filter((station) => favorites.has(station.id));
-      return combined;
-    }
-
     function renderStations() {
-      const visible = visibleStations();
-      list.replaceChildren();
-      if (!visible.length) {
-        setMessage(
-          showFavorites ? "No favorites yet" : "No stations found",
-          showFavorites ? "Tap the heart on a station to save it here." : "Try another search or add a station by stream URL."
-        );
-        return;
+      const sections = [
+        { key: "telugu", stations: stationGroups.telugu },
+        { key: "hindi", stations: stationGroups.hindi },
+        { key: "other", stations: [...customStations.map((station) => makeStation(station, true)), ...stationGroups.other] }
+      ];
+      let totalVisible = 0;
+
+      for (const section of sections) {
+        const container = document.querySelector(`#${section.key}-stations`);
+        const count = document.querySelector(`#${section.key}-count`);
+        const visible = showFavorites
+          ? section.stations.filter((station) => favorites.has(station.id))
+          : section.stations;
+        container.replaceChildren();
+        totalVisible += visible.length;
+        count.textContent = `${visible.length} station${visible.length === 1 ? "" : "s"}`;
+
+        if (!visible.length) {
+          if (directoryErrors[section.key]) {
+            setMessage(container, "Couldn't load this section", `${directoryErrors[section.key]} Check your connection and try again.`);
+          } else {
+            setMessage(
+              container,
+              showFavorites ? "No favorites here yet" : "No stations found",
+              showFavorites ? "Tap a heart to save a station here." : "Try another search or genre."
+            );
+          }
+          continue;
+        }
+
+        for (const station of visible) {
+          const card = document.createElement("article");
+          card.className = `station-card${currentStation?.id === station.id ? " playing" : ""}`;
+          const art = document.createElement("div");
+          art.className = "art";
+          renderArt(art, station);
+          const info = document.createElement("div");
+          info.className = "station-info";
+          const name = document.createElement("div");
+          name.className = "station-name";
+          name.textContent = station.name;
+          const meta = document.createElement("div");
+          meta.className = "station-meta";
+          meta.textContent = [station.country, station.tags.split(",").slice(0, 2).join(", ")].filter(Boolean).join(" · ") || (station.custom ? "Added by you" : "Live radio");
+          info.append(name, meta);
+          const actions = document.createElement("div");
+          actions.className = "station-actions";
+          const favorite = document.createElement("button");
+          favorite.className = `icon-button${favorites.has(station.id) ? " favorite" : ""}`;
+          favorite.type = "button";
+          favorite.setAttribute("aria-label", favorites.has(station.id) ? `Remove ${station.name} from favorites` : `Add ${station.name} to favorites`);
+          favorite.setAttribute("aria-pressed", String(favorites.has(station.id)));
+          favorite.innerHTML = heartIcon;
+          favorite.addEventListener("click", () => toggleFavorite(station));
+          const play = document.createElement("button");
+          play.className = "mini-play";
+          play.type = "button";
+          const isCurrent = currentStation?.id === station.id;
+          play.innerHTML = isCurrent && !audio.paused ? pauseIcon : playIcon;
+          play.setAttribute("aria-label", isCurrent && !audio.paused ? `Pause ${station.name}` : `Play ${station.name}`);
+          play.addEventListener("click", () => isCurrent && !audio.paused ? pause() : playStation(station));
+          actions.append(favorite, play);
+          card.append(art, info, actions);
+          container.append(card);
+        }
       }
-      for (const station of visible) {
-        const card = document.createElement("article");
-        card.className = `station-card${currentStation?.id === station.id ? " playing" : ""}`;
-        const art = document.createElement("div");
-        art.className = "art";
-        renderArt(art, station);
-        const info = document.createElement("div");
-        info.className = "station-info";
-        const name = document.createElement("div");
-        name.className = "station-name";
-        name.textContent = station.name;
-        const meta = document.createElement("div");
-        meta.className = "station-meta";
-        meta.textContent = [station.country, station.tags.split(",").slice(0, 2).join(", ")].filter(Boolean).join(" · ") || (station.custom ? "Added by you" : "Live radio");
-        info.append(name, meta);
-        const actions = document.createElement("div");
-        actions.className = "station-actions";
-        const favorite = document.createElement("button");
-        favorite.className = `icon-button${favorites.has(station.id) ? " favorite" : ""}`;
-        favorite.type = "button";
-        favorite.setAttribute("aria-label", favorites.has(station.id) ? `Remove ${station.name} from favorites` : `Add ${station.name} to favorites`);
-        favorite.setAttribute("aria-pressed", String(favorites.has(station.id)));
-        favorite.innerHTML = heartIcon;
-        favorite.addEventListener("click", () => toggleFavorite(station));
-        const play = document.createElement("button");
-        play.className = "mini-play";
-        play.type = "button";
-        const isCurrent = currentStation?.id === station.id;
-        play.innerHTML = isCurrent && !audio.paused ? pauseIcon : playIcon;
-        play.setAttribute("aria-label", isCurrent && !audio.paused ? `Pause ${station.name}` : `Play ${station.name}`);
-        play.addEventListener("click", () => isCurrent && !audio.paused ? pause() : playStation(station));
-        actions.append(favorite, play);
-        card.append(art, info, actions);
-        list.append(card);
-      }
-      document.querySelector("#result-count").textContent = `${visible.length} station${visible.length === 1 ? "" : "s"}`;
+      document.querySelector("#result-count").textContent = `${totalVisible} station${totalVisible === 1 ? "" : "s"}`;
     }
 
     function toggleFavorite(station) {
@@ -458,7 +553,7 @@
         showFavorites = false;
         favoritesButton.classList.remove("primary");
         favoritesButton.setAttribute("aria-pressed", "false");
-        document.querySelector("#list-title").textContent = activeTag ? `${chip.textContent} stations` : "Popular stations";
+        document.querySelector("#list-title").textContent = activeTag ? `${chip.textContent} radio channels` : "Radio channels";
         loadStations();
       });
     });
@@ -471,7 +566,7 @@
       showFavorites = !showFavorites;
       favoritesButton.classList.toggle("primary", showFavorites);
       favoritesButton.setAttribute("aria-pressed", String(showFavorites));
-      document.querySelector("#list-title").textContent = showFavorites ? "Your favorites" : activeTag ? `${activeTag[0].toUpperCase()}${activeTag.slice(1)} stations` : "Popular stations";
+      document.querySelector("#list-title").textContent = showFavorites ? "Your favorites" : activeTag ? `${activeTag[0].toUpperCase()}${activeTag.slice(1)} radio channels` : "Radio channels";
       renderStations();
     });
     document.querySelector("#add-station").addEventListener("click", openModal);
